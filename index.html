@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="color-scheme" content="dark" />
     <link rel="icon" href="data:," />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml">
     <title>Who Wants to Be a Millionaire</title>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -490,11 +491,81 @@
       lifeline: function () { tone(784, 0, 0.12, "sine", 0.14); tone(988, 0.1, 0.18, "sine", 0.14); },
       win: function () { [523, 659, 784, 1047, 784, 1047, 1319].forEach(function (f, i) { tone(f, i * 0.13, 0.3, "triangle", 0.16); }); }
     };
+    /* ============ BACKGROUND MUSIC (original composition, WebAudio) ============
+       A slow, tense-but-elegant loop in D minor: Dm – Bb – F – A.
+       Composed for this game; not based on any existing theme. */
+    var MUSIC_VOL = 0.13;
+    var MUSIC_BPM = 72;
+    var MUSIC_BARS = [
+      { bass: 38, pad: [50, 53, 57], arp: [74, 69, 65, 69, 74, 77, 76, 74] },  // Dm
+      { bass: 46, pad: [58, 62, 65], arp: [77, 74, 70, 74, 77, 81, 79, 77] },  // Bb
+      { bass: 41, pad: [53, 57, 60], arp: [81, 77, 72, 77, 81, 84, 82, 81] },  // F
+      { bass: 45, pad: [57, 61, 64], arp: [81, 76, 73, 76, 81, 80, 76, 73] }   // A
+    ];
+    var musicGain = null, musicTimer = null, musicNextTime = 0, musicStep = 0;
+    function midiHz(m) { return 440 * Math.pow(2, (m - 69) / 12); }
+    function ensureMusicGain() {
+      var ctx = ac(); if (!ctx) return null;
+      if (!musicGain) {
+        musicGain = ctx.createGain();
+        musicGain.gain.value = muted ? 0 : MUSIC_VOL;
+        musicGain.connect(ctx.destination);
+      }
+      return musicGain;
+    }
+    function musicNote(midi, time, dur, type, vol, attack) {
+      var ctx = audioCtx; if (!ctx || !musicGain) return;
+      var o = ctx.createOscillator(), g = ctx.createGain();
+      o.type = type; o.frequency.value = midiHz(midi);
+      var atk = attack || 0.015;
+      g.gain.setValueAtTime(0.0001, time);
+      g.gain.exponentialRampToValueAtTime(vol, time + atk);
+      g.gain.exponentialRampToValueAtTime(0.0001, time + dur);
+      o.connect(g); g.connect(musicGain);
+      o.start(time); o.stop(time + dur + 0.05);
+    }
+    function scheduleMusicStep(step, time) {
+      var barDur = (60 / MUSIC_BPM) * 4;
+      var bar = MUSIC_BARS[Math.floor(step / 8)];
+      var s = step % 8;
+      if (s === 0) {
+        // deep bass root + soft sustained pad for the whole bar
+        musicNote(bar.bass, time, barDur * 0.98, "sine", 0.55, 0.03);
+        bar.pad.forEach(function (m) { musicNote(m, time, barDur * 0.98, "triangle", 0.10, 0.45); });
+      }
+      // plucked arpeggio melody line
+      musicNote(bar.arp[s], time, 0.42, "triangle", 0.30);
+      musicNote(bar.arp[s] + 12, time, 0.30, "sine", 0.07);
+    }
+    function scheduleMusic() {
+      if (!audioCtx) return;
+      var stepDur = 60 / MUSIC_BPM / 2; // eighth notes
+      while (musicNextTime < audioCtx.currentTime + 0.30) {
+        scheduleMusicStep(musicStep, musicNextTime);
+        musicNextTime += stepDur;
+        musicStep = (musicStep + 1) % 32;
+      }
+    }
+    function startMusic() {
+      if (musicTimer) return;
+      if (!ensureMusicGain()) return;
+      musicStep = 0;
+      musicNextTime = audioCtx.currentTime + 0.08;
+      scheduleMusic();
+      musicTimer = setInterval(scheduleMusic, 90);
+    }
+    function stopMusic() {
+      if (musicTimer) { clearInterval(musicTimer); musicTimer = null; }
+    }
+
     $("muteBtn").addEventListener("click", function () {
       muted = !muted;
       $("soundOnIcon").style.display = muted ? "none" : "";
       $("soundOffIcon").style.display = muted ? "" : "none";
       $("muteBtn").setAttribute("aria-label", muted ? "Nyalakan suara" : "Matikan suara");
+      if (musicGain && audioCtx) {
+        musicGain.gain.setTargetAtTime(muted ? 0 : MUSIC_VOL, audioCtx.currentTime, 0.04);
+      }
       if (!muted) SFX.click();
     });
 
@@ -528,6 +599,7 @@
 
     function startGame() {
       ac();
+      startMusic();
       game = {
         questions: buildQuestions(),
         idx: 0,
@@ -692,6 +764,7 @@
 
     function endGame(reason, amount) {
       game.over = true;
+      stopMusic();
       stopTimer();
       paintLadder();
       var best = getBest();
